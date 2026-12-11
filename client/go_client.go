@@ -82,7 +82,18 @@ func DialContext(ctx context.Context, config *conf.Config) (*Client, error) {
 				return nil, fmt.Errorf("parse tls key %v failed, err:%v", config.Key, err)
 			}
 		}
-		c, err = conn.DialContextChannel(config.NodeURL, config.TLSCAContext, config.TLSCertContext, config.TLSKeyContext, config.GroupID)
+		if config.SmChannel && config.TLSEnCertContext == nil {
+			config.TLSEnCertContext, err = ioutil.ReadFile(config.EnCert)
+			if err != nil {
+				return nil, fmt.Errorf("parse tls encryption certificate %v failed, err:%v", config.EnCert, err)
+			}
+		}
+		if config.SmChannel {
+			// 节点开启了 sm_crypto_channel，用国密 TLS 连接
+			c, err = conn.DialContextGMChannel(config.NodeURL, config.TLSCAContext, config.TLSCertContext, config.TLSKeyContext, config.TLSEnCertContext, config.GroupID)
+		} else {
+			c, err = conn.DialContextChannel(config.NodeURL, config.TLSCAContext, config.TLSCertContext, config.TLSKeyContext, config.GroupID)
+		}
 	}
 	if err != nil {
 		return nil, err

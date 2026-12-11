@@ -34,6 +34,7 @@ import (
 
 	"github.com/FISCO-BCOS/crypto/tls"
 	"github.com/FISCO-BCOS/go-sdk/core/types"
+	"github.com/FISCO-BCOS/go-sdk/gmtls"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
@@ -61,10 +62,13 @@ type eventInfo struct {
 	handler func(int, []types.Log)
 }
 
+// dialFunc 建立一条到节点的连接；初次连接与断线重连共用同一个函数。
+type dialFunc func() (net.Conn, error)
+
 type channelSession struct {
 	// groupID   uint
 	connMu    sync.Mutex
-	c         *tls.Conn
+	c         net.Conn // 到节点的连接，可能是 *tls.Conn 或 *gmtls.Conn
 	mu        sync.RWMutex
 	responses map[string]*channelResponse
 	// receiptsMutex sync.Mutex
@@ -83,7 +87,7 @@ type channelSession struct {
 	closed              chan interface{}
 	reconnection        chan interface{}
 	endpoint            string
-	tlsConfig           *tls.Config
+	dial                dialFunc
 	heartBeat           *time.Ticker
 }
 
@@ -364,9 +368,25 @@ var DefaultChannelTimeouts = ChannelTimeouts{
 // DialChannelWithClient creates a new RPC client that connects to an RPC server over Channel
 // using the provided Channel Client.
 func DialChannelWithClient(endpoint string, config *tls.Config, groupID int) (*Connection, error) {
+	return dialChannel(endpoint, groupID, func() (net.Conn, error) {
+		return tls.Dial("tcp", endpoint, config)
+	})
+}
+
+// DialChannelWithGMTLS 同 DialChannelWithClient，但用国密 TLS 连接开启了 sm_crypto_channel 的节点。
+// config 里的证书与根证书见 gmtls 包的说明。
+func DialChannelWithGMTLS(endpoint string, config *gmtls.Config, groupID int) (*Connection, error) {
+	return dialChannel(endpoint, groupID, func() (net.Conn, error) {
+		return gmtls.Dial("tcp", endpoint, config)
+	})
+}
+
+// dialChannel 用 dial 连接节点，完成 Channel 协议握手并订阅群组的出块通知；
+// 连接断开后用同一个 dial 重新拨号。
+func dialChannel(endpoint string, groupID int, dial dialFunc) (*Connection, error) {
 	initctx := context.Background()
 	return newClient(initctx, func(context.Context) (ServerCodec, error) {
-		conn, err := tls.Dial("tcp", endpoint, config)
+		conn, err := dial()
 		if err != nil {
 			return nil, err
 		}
@@ -376,7 +396,7 @@ func DialChannelWithClient(endpoint string, config *tls.Config, groupID int) (*C
 			asyncHandlers:       make(map[string]func(*types.Receipt, error)),
 			blockNotifyHandlers: make(map[uint64]func(int64)),
 			nodeInfo:            nodeInfo{blockNumber: 0, Protocol: 1}, closed: make(chan interface{}), reconnection: make(chan interface{}), endpoint: endpoint,
-			tlsConfig: config,
+			dial:      dial,
 			heartBeat: time.NewTicker(heartBeatInterval * time.Second)}
 		go ch.processMessages()
 		if err = ch.handshakeChannel(); err != nil {
@@ -618,6 +638,11 @@ func (hc *channelSession) sendMessage(msg *channelMessage) (*channelMessage, err
 	hc.mu.Lock()
 	hc.responses[msg.uuid] = response
 	hc.mu.Unlock()
+	defer func() {
+		hc.mu.Lock()
+		delete(hc.responses, msg.uuid)
+		hc.mu.Unlock()
+	}()
 	if hc.c == nil {
 		return nil, errors.New("connection unavailable")
 	}
@@ -627,11 +652,6 @@ func (hc *channelSession) sendMessage(msg *channelMessage) (*channelMessage, err
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		hc.mu.Lock()
-		delete(hc.responses, msg.uuid)
-		hc.mu.Unlock()
-	}()
 	<-response.Notify
 	hc.mu.Lock()
 	response = hc.responses[msg.uuid]
@@ -1119,7 +1139,7 @@ func (hc *channelSession) processMessages() {
 			hc.asyncMu.Unlock()
 			// re-connect network
 			for {
-				con, err := tls.Dial("tcp", hc.endpoint, hc.tlsConfig)
+				con, err := hc.dial()
 				if err != nil {
 					logrus.Warnf("tls.Dial %v failed, err: %v\n", hc.endpoint, err)
 					time.Sleep(5 * time.Second)
@@ -1128,6 +1148,8 @@ func (hc *channelSession) processMessages() {
 				hc.c = con
 				hc.closed = make(chan interface{})
 				hc.closeOnce = sync.Once{}
+				// reconnection 已经关闭，不重建的话新读循环会立刻再进入重连分支，反复拨号。
+				hc.reconnection = make(chan interface{})
 				hc.nodeInfo.Protocol = 1
 				go hc.processMessages()
 				if err = hc.handshakeChannel(); err != nil {

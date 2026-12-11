@@ -29,6 +29,8 @@ import (
 	"github.com/FISCO-BCOS/crypto/tls"
 	"github.com/FISCO-BCOS/crypto/x509"
 	"github.com/FISCO-BCOS/go-sdk/core/types"
+	"github.com/FISCO-BCOS/go-sdk/gmtls"
+	smx509 "github.com/tjfoc/gmsm/x509"
 )
 
 var (
@@ -169,6 +171,22 @@ func DialContextChannel(rawurl string, caRoot, certContext, keyContext []byte, g
 		InsecureSkipVerify: true}
 	config.CurvePreferences = append(config.CurvePreferences, tls.CurveSecp256k1, tls.CurveP256)
 	return DialChannelWithClient(rawurl, config, groupID)
+}
+
+// DialContextGMChannel 创建国密 TLS 的 Channel 客户端，连接开启了 sm_crypto_channel 的节点。
+// caRoot 是国密 CA 证书，certContext 与 keyContext 是 SDK 的签名证书与私钥，
+// enCertContext 是 SDK 的加密证书（握手时发给节点，不需要它的私钥）。
+// 节点证书按 caRoot 验证证书链，不校验主机名。
+func DialContextGMChannel(rawurl string, caRoot, certContext, keyContext, enCertContext []byte, groupID int) (*Connection, error) {
+	certificate, err := gmtls.LoadCertificate(certContext, keyContext, enCertContext)
+	if err != nil {
+		return nil, err
+	}
+	roots := smx509.NewCertPool()
+	if !roots.AppendCertsFromPEM(caRoot) {
+		return nil, errors.New("failed to parse root certificate")
+	}
+	return DialChannelWithGMTLS(rawurl, &gmtls.Config{Certificate: certificate, RootCAs: roots}, groupID)
 }
 
 // ClientFromContext Connection retrieves the client from the context, if any. This can be used to perform

@@ -39,6 +39,12 @@ Type="channel"
 CAFile="ca.crt"
 Cert="sdk.crt"
 Key="sdk.key"
+# 节点开启了 sm_crypto_channel（国密 channel）时置为 true，并把下面三项换成国密版 build_chain 生成的 SDK 证书：
+# SmChannel=true
+# CAFile="gmca.crt"
+# Cert="gmsdk.crt"
+# Key="gmsdk.key"
+# EnCert="gmensdk.crt"
 [[Network.Connection]]
 NodeURL="127.0.0.1:20200"
 GroupID=1
@@ -57,12 +63,18 @@ SMCrypto=false
 
 ## Network
 
-**注意**：go-sdk暂不支持国密SSL，请注意在使用国密模式时，将节点的config.ini中`chain.sm_crypto_channel`设置为`false`，详情[请参考这里](https://fisco-bcos-documentation.readthedocs.io/zh_CN/latest/docs/manual/configuration.html#id10)
+**注意**：本分支支持国密SSL。节点的`chain.sm_crypto_channel`开启时，在`[Network]`里设置`SmChannel=true`，
+并把`CAFile`、`Cert`、`Key`指向国密版`build_chain.sh`生成的SDK证书（`gmca.crt`、`gmsdk.crt`、`gmsdk.key`），
+加密证书`EnCert`默认取同目录的`gmensdk.crt`。SDK用国密TLS（`ECC_SM4_CBC_SM3`套件，纯Go实现，不需要cgo）连接节点的channel端口，
+并按`CAFile`验证节点证书链（不校验主机名）。`SmChannel`默认为`false`，连接方式与原版相同。
+详情[请参考这里](https://fisco-bcos-documentation.readthedocs.io/zh_CN/latest/docs/manual/configuration.html#id10)
 
 - Type：支持channel和rpc两种模式，其中`channel`使用ssl链接，需要提供证书。`rpc`使用http访问节点。
 - CAFile：链根证书
 - Cert：SDK建立SSL链接时使用的证书
 - Key：SDK建立SSL链接时使用的证书对应的私钥
+- SmChannel：是否用国密TLS连接节点的channel端口。节点开启了`sm_crypto_channel`时设为`true`，默认`false`。
+- EnCert：SDK的加密证书，只在`SmChannel=true`时使用，默认`gmensdk.crt`。
 - Network.Connection数组，配置节点信息，可配置多个。
 
 ## Account

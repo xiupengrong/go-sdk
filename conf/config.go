@@ -22,11 +22,16 @@ type Config struct {
 	TLSKeyContext  []byte
 	Cert           string
 	TLSCertContext []byte
-	IsSMCrypto     bool
-	DynamicKey     bool
-	PrivateKey     []byte
-	GroupID        int
-	NodeURL        string
+	// SmChannel 为 true 时用国密 TLS 连接节点的 channel 端口（节点开启了 sm_crypto_channel），
+	// 此时 Cert、Key、CAFile 与 EnCert 用国密版 build_chain 生成的 SDK 证书。
+	SmChannel        bool
+	EnCert           string
+	TLSEnCertContext []byte
+	IsSMCrypto       bool
+	DynamicKey       bool
+	PrivateKey       []byte
+	GroupID          int
+	NodeURL          string
 }
 
 // ParseConfigFile parses the configuration from toml config file
@@ -69,6 +74,8 @@ func ParseConfig(buffer []byte) ([]Config, error) {
 	viper.SetDefault("Network.CAContext", "")
 	viper.SetDefault("Network.KeyContext", "")
 	viper.SetDefault("Network.CertContext", "")
+	viper.SetDefault("Network.EnCert", "gmensdk.crt")
+	viper.SetDefault("Network.EnCertContext", "")
 	err := viper.ReadConfig(bytes.NewBuffer(buffer))
 	if err != nil {
 		return nil, fmt.Errorf("viper .ReadConfig failed, err: %v", err)
@@ -127,6 +134,9 @@ func ParseConfig(buffer []byte) ([]Config, error) {
 		config.TLSCAContext = []byte(viper.GetString("Network.CAContext"))
 		config.TLSKeyContext = []byte(viper.GetString("Network.KeyContext"))
 		config.TLSCertContext = []byte(viper.GetString("Network.CertContext"))
+		config.SmChannel = viper.GetBool("Network.SmChannel")
+		config.EnCert = viper.GetString("Network.EnCert")
+		config.TLSEnCertContext = []byte(viper.GetString("Network.EnCertContext"))
 		if len(config.TLSCAContext) == 0 {
 			config.TLSCAContext, err = ioutil.ReadFile(config.CAFile)
 			if err != nil {
@@ -141,6 +151,13 @@ func ParseConfig(buffer []byte) ([]Config, error) {
 		}
 		if len(config.TLSCertContext) == 0 {
 			config.TLSCertContext, err = ioutil.ReadFile(config.Cert)
+			if err != nil {
+				panic(err)
+			}
+		}
+		// 加密证书只在国密 channel 下需要，所以只在那时读文件。
+		if config.SmChannel && len(config.TLSEnCertContext) == 0 {
+			config.TLSEnCertContext, err = ioutil.ReadFile(config.EnCert)
 			if err != nil {
 				panic(err)
 			}
