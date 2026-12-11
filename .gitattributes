@@ -1,0 +1,2 @@
+# TLS records captured from a node: byte-exact fixtures, never convert line endings
+gmtls/testdata/*.bin binary
